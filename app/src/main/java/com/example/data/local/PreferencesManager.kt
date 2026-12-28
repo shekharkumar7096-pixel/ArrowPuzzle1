@@ -29,7 +29,13 @@ data class PlayerPreferences(
     val languageCode: String = "en",
     val lastDailyRewardDate: String = "",
     val dailyRewardStreak: Int = 0,
-    val claimedMilestoneIds: Set<String> = emptySet()
+    val claimedMilestoneIds: Set<String> = emptySet(),
+    val currentDailyDate: String = "",
+    val maxSeenLocalDateKey: String = "",
+    val dailyChallengeStreak: Int = 0,
+    val dailyChallengeBestStreak: Int = 0,
+    val claimedDailyChallengeDates: Set<String> = emptySet(),
+    val claimedStreakMilestones: Set<String> = emptySet()
 ) {
     companion object {
         const val DEFAULT_STARTING_COINS = 150
@@ -53,6 +59,12 @@ class PreferencesManager(private val context: Context) {
         val LAST_DAILY_REWARD_DATE = stringPreferencesKey("last_daily_reward_date")
         val DAILY_REWARD_STREAK = intPreferencesKey("daily_reward_streak")
         val CLAIMED_MILESTONES = stringSetPreferencesKey("claimed_milestones")
+        val CURRENT_DAILY_DATE = stringPreferencesKey("current_daily_date")
+        val MAX_SEEN_LOCAL_DATE = stringPreferencesKey("max_seen_local_date")
+        val DAILY_CHALLENGE_STREAK = intPreferencesKey("daily_challenge_streak")
+        val DAILY_CHALLENGE_BEST_STREAK = intPreferencesKey("daily_challenge_best_streak")
+        val CLAIMED_DAILY_CHALLENGE_DATES = stringSetPreferencesKey("claimed_daily_challenge_dates")
+        val CLAIMED_STREAK_MILESTONES = stringSetPreferencesKey("claimed_streak_milestones")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.arrowPuzzleDataStore.data.map { prefs ->
@@ -68,7 +80,13 @@ class PreferencesManager(private val context: Context) {
             languageCode = prefs[Keys.LANGUAGE_CODE] ?: "en",
             lastDailyRewardDate = prefs[Keys.LAST_DAILY_REWARD_DATE] ?: "",
             dailyRewardStreak = (prefs[Keys.DAILY_REWARD_STREAK] ?: 0).coerceAtLeast(0),
-            claimedMilestoneIds = prefs[Keys.CLAIMED_MILESTONES] ?: emptySet()
+            claimedMilestoneIds = prefs[Keys.CLAIMED_MILESTONES] ?: emptySet(),
+            currentDailyDate = prefs[Keys.CURRENT_DAILY_DATE] ?: "",
+            maxSeenLocalDateKey = prefs[Keys.MAX_SEEN_LOCAL_DATE] ?: "",
+            dailyChallengeStreak = (prefs[Keys.DAILY_CHALLENGE_STREAK] ?: 0).coerceAtLeast(0),
+            dailyChallengeBestStreak = (prefs[Keys.DAILY_CHALLENGE_BEST_STREAK] ?: 0).coerceAtLeast(0),
+            claimedDailyChallengeDates = prefs[Keys.CLAIMED_DAILY_CHALLENGE_DATES] ?: emptySet(),
+            claimedStreakMilestones = prefs[Keys.CLAIMED_STREAK_MILESTONES] ?: emptySet()
         )
     }
 
@@ -174,9 +192,85 @@ class PreferencesManager(private val context: Context) {
         context.arrowPuzzleDataStore.edit { it[Keys.LANGUAGE_CODE] = code }
     }
 
+    /**
+     * Records the current local date key monotonically for anti-cheat rollback detection.
+     * Returns true if the device clock appears valid (todayKey >= maxSeenLocalDateKey),
+     * or false if the device clock was moved backward to an earlier calendar date.
+     */
+    suspend fun syncDailyDateAndCheckClock(todayKey: String): Boolean {
+        var clockValid = true
+        context.arrowPuzzleDataStore.edit { prefs ->
+            val maxSeen = prefs[Keys.MAX_SEEN_LOCAL_DATE] ?: ""
+            prefs[Keys.CURRENT_DAILY_DATE] = todayKey
+            if (maxSeen.isBlank() || todayKey >= maxSeen) {
+                prefs[Keys.MAX_SEEN_LOCAL_DATE] = todayKey
+            } else {
+                clockValid = false
+            }
+        }
+        return clockValid
+    }
+
+    suspend fun saveDailyStreaks(currentStreak: Int, bestStreak: Int) {
+        val safeCurrent = currentStreak.coerceAtLeast(0)
+        context.arrowPuzzleDataStore.edit { prefs ->
+            val prevBest = prefs[Keys.DAILY_CHALLENGE_BEST_STREAK] ?: 0
+            prefs[Keys.DAILY_CHALLENGE_STREAK] = safeCurrent
+            prefs[Keys.DAILY_CHALLENGE_BEST_STREAK] = maxOf(prevBest, bestStreak, safeCurrent)
+        }
+    }
+
+    /**
+     * Atomically claims the Daily Challenge completion reward (50 coins) for [dateKey] once only.
+     * Rejects duplicate claims or backdated device clock claims ([dateKey] < maxSeenLocalDateKey).
+     */
+    suspend fun claimDailyChallengeReward(
+        dateKey: String,
+        todayKey: String,
+        rewardCoins: Int
+    ): Boolean {
+        if (dateKey != todayKey || rewardCoins <= 0) return false
+        var claimed = false
+        context.arrowPuzzleDataStore.edit { prefs ->
+            val maxSeen = prefs[Keys.MAX_SEEN_LOCAL_DATE] ?: ""
+            if (maxSeen.isNotBlank() && todayKey < maxSeen) {
+                return@edit
+            }
+            val claimedDates = (prefs[Keys.CLAIMED_DAILY_CHALLENGE_DATES] ?: emptySet()).toMutableSet()
+            if (dateKey !in claimedDates) {
+                claimedDates.add(dateKey)
+                val currentCoins = (prefs[Keys.COINS] ?: PlayerPreferences.DEFAULT_STARTING_COINS).coerceAtLeast(0)
+                prefs[Keys.COINS] = currentCoins + rewardCoins
+                prefs[Keys.CLAIMED_DAILY_CHALLENGE_DATES] = claimedDates
+                claimed = true
+            }
+        }
+        return claimed
+    }
+
+    suspend fun claimStreakMilestone(milestoneId: String, rewardCoins: Int): Boolean {
+        if (rewardCoins <= 0) return false
+        var claimed = false
+        context.arrowPuzzleDataStore.edit { prefs ->
+            val currentSet = (prefs[Keys.CLAIMED_STREAK_MILESTONES] ?: emptySet()).toMutableSet()
+            if (milestoneId !in currentSet) {
+                currentSet.add(milestoneId)
+                val currentCoins = (prefs[Keys.COINS] ?: PlayerPreferences.DEFAULT_STARTING_COINS).coerceAtLeast(0)
+                prefs[Keys.COINS] = currentCoins + rewardCoins
+                prefs[Keys.CLAIMED_STREAK_MILESTONES] = currentSet
+                claimed = true
+            }
+        }
+        return claimed
+    }
+
     suspend fun claimDailyLoginReward(todayKey: String, yesterdayKey: String, coinsForStreak: (Int) -> Int): Int? {
         var awarded: Int? = null
         context.arrowPuzzleDataStore.edit { prefs ->
+            val maxSeen = prefs[Keys.MAX_SEEN_LOCAL_DATE] ?: ""
+            if (maxSeen.isNotBlank() && todayKey < maxSeen) {
+                return@edit
+            }
             val lastDate = prefs[Keys.LAST_DAILY_REWARD_DATE] ?: ""
             if (lastDate == todayKey) {
                 return@edit

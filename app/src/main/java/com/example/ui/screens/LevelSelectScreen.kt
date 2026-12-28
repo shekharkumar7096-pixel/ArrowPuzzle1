@@ -29,11 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -56,6 +59,7 @@ import com.example.R
 import com.example.data.local.LevelProgressEntity
 import com.example.game.DifficultyTier
 import com.example.game.LevelGenerator
+import com.example.ui.components.GlossyButton
 import com.example.ui.components.SunburstBackground
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalGameTheme
@@ -70,26 +74,43 @@ fun LevelSelectScreen(
     val theme = LocalGameTheme.current
     val strings = LocalAppStrings.current
     val highestUnlocked = appState.preferences.highestUnlockedLevel
+    val currentTier = DifficultyTier.forLevel(highestUnlocked)
 
     var selectedTier by remember {
-        mutableStateOf<DifficultyTier?>(DifficultyTier.forLevel(highestUnlocked))
+        mutableStateOf<DifficultyTier?>(currentTier)
     }
     var extraUnlimitedBatches by remember { mutableIntStateOf(0) }
 
-    val maxDisplayLevel = maxOf(
-        LevelGenerator.INITIAL_VISIBLE_LEVELS,
-        ((highestUnlocked + 99) / 100) * 100
-    ) + (extraUnlimitedBatches * 100)
+    val baseMaxForTier = when (selectedTier) {
+        DifficultyTier.ADVANCED_EXTREME -> maxOf(1100, ((highestUnlocked + 99) / 100) * 100)
+        else -> maxOf(
+            LevelGenerator.INITIAL_VISIBLE_LEVELS,
+            ((highestUnlocked + 99) / 100) * 100
+        )
+    }
+    val maxDisplayLevel = baseMaxForTier + (extraUnlimitedBatches * 100)
 
     val levelsToDisplay = remember(selectedTier, maxDisplayLevel) {
         val range = when (val tier = selectedTier) {
             null -> 1..maxDisplayLevel
-            DifficultyTier.EXPERT -> tier.levelRange.first..maxDisplayLevel
+            DifficultyTier.ADVANCED_EXTREME -> tier.levelRange.first..maxDisplayLevel
             else -> tier.levelRange
         }
         range.toList()
     }
-    val canLoadMore = selectedTier == null || selectedTier == DifficultyTier.EXPERT
+    val canLoadMore = selectedTier == null || selectedTier == DifficultyTier.ADVANCED_EXTREME
+
+    val tierStart = currentTier.levelRange.first
+    val tierSpan = if (currentTier == DifficultyTier.ADVANCED_EXTREME) {
+        100
+    } else {
+        (currentTier.levelRange.last - currentTier.levelRange.first + 1).coerceAtLeast(1)
+    }
+    val tierProgress = if (currentTier == DifficultyTier.ADVANCED_EXTREME) {
+        (((highestUnlocked - tierStart) % 100) + 1) / 100f
+    } else {
+        ((highestUnlocked - tierStart).toFloat() / tierSpan).coerceIn(0.05f, 1f)
+    }
 
     SunburstBackground(animateRays = false) {
         Box(
@@ -166,12 +187,86 @@ fun LevelSelectScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Difficulty tier chips
+                // Level Progress Overview Card
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("level_progress_overview_card"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = theme.cardSurface,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.5.dp, theme.cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Current: Level $highestUnlocked (${currentTier.displayName})",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = theme.onCardText
+                                )
+                                Text(
+                                    text = "Highest Reached: $highestUnlocked • Cleared: ${appState.completedLevelsCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = theme.mutedCardText
+                                )
+                            }
+                            GlossyButton(
+                                text = "Play",
+                                icon = Icons.Rounded.PlayArrow,
+                                onClick = { onSelectLevel(highestUnlocked) },
+                                topColor = Color(0xFF4ADE80),
+                                bottomColor = Color(0xFF16A34A),
+                                bevelColor = Color(0xFF15803D),
+                                height = 48.dp,
+                                modifier = Modifier.width(114.dp),
+                                testTag = "levels_play_current_button"
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { tierProgress.coerceIn(0.05f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = theme.primaryAccent,
+                            trackColor = theme.cardBorder
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Tier ${currentTier.displayName} (${currentTier.rangeLabel})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.mutedCardText
+                            )
+                            Text(
+                                text = "Overall: Endless Hard Mode",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.primaryAccent
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Difficulty tier chips across all 7 Hard+ tiers
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("level_tier_chips_row")
                 ) {
                     item {
                         FilterChip(
@@ -187,7 +282,7 @@ fun LevelSelectScreen(
                             modifier = Modifier.testTag("tier_chip_all")
                         )
                     }
-                    items(DifficultyTier.entries) { tier ->
+                    items(DifficultyTier.mainLevelTiers) { tier ->
                         FilterChip(
                             selected = selectedTier == tier,
                             onClick = { selectedTier = tier },
@@ -205,9 +300,9 @@ fun LevelSelectScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Virtualized Level Grid
+                // Virtualized Unlimited Level Grid
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,10 +432,11 @@ private fun LevelCellTile(
                     Text(
                         text = "$levelNumber",
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = if (levelNumber >= 100) 17.sp else 20.sp,
+                            fontSize = if (levelNumber >= 1000) 15.sp else if (levelNumber >= 100) 17.sp else 20.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {

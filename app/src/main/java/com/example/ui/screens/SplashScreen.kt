@@ -93,12 +93,13 @@ fun SplashScreen(
                         .scale(logoScale.value)
                         .shadow(18.dp, RoundedCornerShape(36.dp))
                         .clip(RoundedCornerShape(36.dp))
+                        .background(Color.White)
                         .border(4.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(36.dp))
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.arrow_puzzle_icon_fg_1795419274900),
+                        painter = painterResource(R.drawable.arrow_puzzle_logo),
                         contentDescription = stringResource(R.string.cd_arrow_logo),
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

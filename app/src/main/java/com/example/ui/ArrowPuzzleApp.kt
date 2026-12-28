@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -13,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,9 +23,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.data.GameRepository
 import com.example.data.ads.RewardedOfferType
-import com.example.game.LevelGenerator
 import com.example.ui.components.RewardedOfferDialog
+import com.example.ui.screens.DailyChallengeResultScreen
 import com.example.ui.screens.DailyChallengeScreen
 import com.example.ui.screens.GameplayScreen
 import com.example.ui.screens.HomeScreen
@@ -46,6 +49,7 @@ object Routes {
     const val ROUTE_GAMEPLAY = "gameplay"
     const val ROUTE_LEVEL_COMPLETE = "level_complete"
     const val ROUTE_DAILY_CHALLENGE = "daily_challenge"
+    const val ROUTE_DAILY_RESULT = "daily_result"
     const val ROUTE_THEMES = "themes"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_PRIVACY_POLICY = "privacy_policy"
@@ -66,10 +70,12 @@ fun ArrowPuzzleApp(
     val appState by viewModel.appState.collectAsStateWithLifecycle()
     val gameplayState by viewModel.gameplayState.collectAsStateWithLifecycle()
     val lastCompletion by viewModel.lastCompletion.collectAsStateWithLifecycle()
+    val showDailyRewardPopup by viewModel.showDailyRewardPopup.collectAsStateWithLifecycle()
     val activeOffer by viewModel.activeRewardOffer.collectAsStateWithLifecycle()
     val rewardedAdState by viewModel.rewardedAdState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findActivity() }
+    val currentHostActivity by rememberUpdatedState(hostActivity)
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -78,13 +84,19 @@ fun ArrowPuzzleApp(
         viewModel.navEvents.collect { event ->
             when (event) {
                 is GameNavEvent.OpenLevelComplete -> {
+                    val targetRoute = if (event.summary.isDaily) {
+                        Routes.ROUTE_DAILY_RESULT
+                    } else {
+                        Routes.ROUTE_LEVEL_COMPLETE
+                    }
                     val navigateToComplete = {
-                        navController.navigate(Routes.ROUTE_LEVEL_COMPLETE) {
+                        navController.navigate(targetRoute) {
                             popUpTo(Routes.ROUTE_GAMEPLAY) { inclusive = true }
                         }
                     }
-                    if (event.showInterstitial && hostActivity != null) {
-                        viewModel.adController.showWinInterstitialIfReady(hostActivity) {
+                    val activeActivity = currentHostActivity
+                    if (event.showInterstitial && activeActivity != null) {
+                        viewModel.adController.showWinInterstitialIfReady(activeActivity) {
                             navigateToComplete()
                         }
                     } else {
@@ -133,6 +145,7 @@ fun ArrowPuzzleApp(
                         },
                         onOpenDailyChallenge = {
                             viewModel.soundManager.playButtonClick()
+                            viewModel.refreshCurrentDate()
                             navController.navigate(Routes.ROUTE_DAILY_CHALLENGE)
                         },
                         onOpenThemes = {
@@ -244,6 +257,55 @@ fun ArrowPuzzleApp(
                     }
                 }
 
+                composable(Routes.ROUTE_DAILY_RESULT) {
+                    val summary = lastCompletion
+                    if (summary != null && summary.isDaily) {
+                        DailyChallengeResultScreen(
+                            summary = summary,
+                            showRewardPopup = showDailyRewardPopup,
+                            onClaimRewardFromPopup = viewModel::claimDailyRewardFromPopup,
+                            onDismissRewardPopup = viewModel::dismissDailyRewardPopup,
+                            onReopenRewardPopup = viewModel::reopenDailyRewardPopup,
+                            onBonusAdOffer = {
+                                viewModel.startRewardedOffer(RewardedOfferType.DAILY_BONUS_COINS)
+                            },
+                            onReplay = {
+                                viewModel.soundManager.playButtonClick()
+                                val dateKey = summary.dailyDateKey ?: appState.currentDateKey
+                                viewModel.startDailyChallenge(dateKey)
+                                navController.navigate(Routes.ROUTE_GAMEPLAY) {
+                                    popUpTo(Routes.ROUTE_DAILY_RESULT) { inclusive = true }
+                                }
+                            },
+                            onShareAchievement = { completed ->
+                                viewModel.soundManager.playButtonClick()
+                                val duration = GameRepository.formatDuration(completed.elapsedSeconds)
+                                val shareText = "I completed Arrow Puzzle Daily Challenge #${completed.dailyChallengeNumber} " +
+                                    "(${completed.initialLevel.difficulty.dailyDisplayName}) in $duration with ${completed.moves} moves! " +
+                                    "Current Streak: ${completed.currentStreak} days 🔥"
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Arrow Puzzle Daily Challenge #${completed.dailyChallengeNumber}")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Achievement"))
+                            },
+                            onHome = {
+                                viewModel.soundManager.playButtonClick()
+                                navController.navigate(Routes.ROUTE_HOME) {
+                                    popUpTo(Routes.ROUTE_HOME) { inclusive = true }
+                                }
+                            }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) {
+                            navController.navigate(Routes.ROUTE_HOME) {
+                                popUpTo(Routes.ROUTE_HOME) { inclusive = true }
+                            }
+                        }
+                    }
+                }
+
                 composable(Routes.ROUTE_DAILY_CHALLENGE) {
                     DailyChallengeScreen(
                         appState = appState,
@@ -255,7 +317,9 @@ fun ArrowPuzzleApp(
                             viewModel.soundManager.playButtonClick()
                             viewModel.startDailyChallenge(dateKey)
                             navController.navigate(Routes.ROUTE_GAMEPLAY)
-                        }
+                        },
+                        onClaimDailyReward = viewModel::claimPendingDailyRewardForDate,
+                        onClaimStreakMilestone = viewModel::claimStreakMilestone
                     )
                 }
 

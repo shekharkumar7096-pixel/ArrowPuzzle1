@@ -43,8 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.GameRepository
+import com.example.game.DifficultyTier
 import com.example.game.LevelCompletionSummary
-import com.example.game.LevelGenerator
 import com.example.ui.components.ConfettiOverlay
 import com.example.ui.components.GlossyButton
 import com.example.ui.components.PuzzleMiniPreview
@@ -81,9 +82,11 @@ fun LevelCompleteScreen(
         )
     }
 
+    val nextLevelNumber = summary.levelNumber + 1
+    val nextTier = DifficultyTier.forLevel(nextLevelNumber)
     val nextLabel = when {
         summary.isDaily -> "Play Main Levels"
-        else -> "${strings.levelLabel} ${summary.levelNumber + 1}"
+        else -> "${strings.levelLabel} $nextLevelNumber • ${nextTier.displayName}"
     }
 
     SunburstBackground {
@@ -106,12 +109,19 @@ fun LevelCompleteScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = strings.levelCompleted,
+                    text = "${strings.levelLabel} ${summary.levelNumber} Completed!",
                     style = MaterialTheme.typography.displayMedium.copy(
-                        fontSize = 32.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "${summary.initialLevel.difficulty.displayName} • ${summary.initialLevel.pattern.displayName}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color(0xFFFFF59D),
                     textAlign = TextAlign.Center
                 )
 
@@ -175,9 +185,10 @@ fun LevelCompleteScreen(
                         }
 
                         Text(
-                            text = "${strings.moves}: ${summary.moves}  •  Mistakes: ${summary.mistakes}",
+                            text = "${strings.moves}: ${summary.moves}  •  Time: ${GameRepository.formatDuration(summary.elapsedSeconds)}  •  Mistakes: ${summary.mistakes}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = theme.mutedCardText
+                            color = theme.mutedCardText,
+                            textAlign = TextAlign.Center
                         )
 
                         // Optional 2x Bonus Coins rewarded offer (never forced!)

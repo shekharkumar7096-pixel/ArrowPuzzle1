@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/arrow_puzzle_icon_fg_1795419274900"
+        android:drawable="@drawable/arrow_puzzle_logo"
         android:gravity="center" />
 </layer-list>

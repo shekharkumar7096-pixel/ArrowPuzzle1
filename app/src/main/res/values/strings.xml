@@ -14,4 +14,8 @@
     <string name="cd_star_earned">Star earned</string>
     <string name="cd_star_empty">Star not earned</string>
     <string name="cd_level_locked">Level locked</string>
+    <string name="cd_daily_calendar">Daily challenge calendar</string>
+    <string name="cd_streak_fire">Daily streak fire</string>
+    <string name="cd_timer">Completion timer</string>
+    <string name="cd_share_achievement">Share daily challenge achievement</string>
 </resources>

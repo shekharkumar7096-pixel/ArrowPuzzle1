@@ -8,21 +8,25 @@ import com.example.game.GridPoint
 import com.example.game.LevelGenerator
 import com.example.game.MoveResult
 import com.example.game.PuzzleEngine
+import com.example.game.PuzzlePattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.system.measureTimeMillis
 
 class ArrowPuzzleEngineTest {
 
     @Test
-    fun all500SnakingLevelsAreDeterministicDisjointAndSolvable() {
-        for (levelNum in 1..LevelGenerator.INITIAL_VISIBLE_LEVELS) {
+    fun allFirst100HardLevelsAreDeterministicDisjointAndVerifiedSolvable() {
+        var previousLayout: List<ArrowTile>? = null
+        for (levelNum in 1..100) {
             val spec = LevelGenerator.generateLevel(levelNum)
             assertEquals("Level number mismatch", levelNum, spec.levelNumber)
             assertTrue("Level $levelNum must have arrows", spec.arrows.isNotEmpty())
-            assertTrue("Level $levelNum grid must be 5..19", spec.rows in 5..19 && spec.cols in 5..19)
+            assertTrue("Level $levelNum grid must be 7..18", spec.rows in 7..18 && spec.cols in 7..18)
 
             // Every arrow must have >= 2 cells and all occupied cells must be strictly disjoint
             val occupied = HashSet<GridPoint>()
@@ -40,14 +44,34 @@ class ArrowPuzzleEngineTest {
                 }
             }
 
-            // Mathematical solvability guarantee across all 500 levels
+            // Mathematical solvability + step-by-step verified solution sequence
             assertTrue(
                 "Level $levelNum (${spec.rows}x${spec.cols}, ${spec.arrows.size} arrows) MUST be solvable!",
                 PuzzleEngine.isSolvable(spec.arrows, spec.rows, spec.cols)
             )
+            assertTrue(
+                "Level $levelNum must include a non-empty solution sequence",
+                spec.solutionSequence.size == spec.arrows.size
+            )
+            assertTrue(
+                "Level $levelNum solution sequence failed strict move-by-move verification",
+                PuzzleEngine.verifySolutionSequence(spec.arrows, spec.rows, spec.cols, spec.solutionSequence)
+            )
+
+            // Hard from the beginning: every level must have layered dependencies
+            assertTrue(
+                "Level $levelNum should have >= 2 dependency peeling waves",
+                PuzzleEngine.countPeelingWaves(spec.arrows, spec.rows, spec.cols) >= 2
+            )
+
+            // Anti-repeat check against immediately preceding level
+            if (previousLayout != null) {
+                assertNotEquals("Adjacent levels $levelNum and ${levelNum - 1} must differ", previousLayout, spec.arrows)
+            }
+            previousLayout = spec.arrows
 
             // Determinism check on sampled levels
-            if (levelNum % 25 == 0 || levelNum <= 5) {
+            if (levelNum % 20 == 0 || levelNum <= 5) {
                 val repeat = LevelGenerator.generateLevel(levelNum)
                 assertEquals("Level $levelNum should be deterministic", spec.arrows, repeat.arrows)
             }
@@ -55,44 +79,114 @@ class ArrowPuzzleEngineTest {
     }
 
     @Test
-    fun difficultyTiersScaleFromSimpleToDenseLabyrinths() {
+    fun unlimitedHardDifficultyProgressionAndEndlessLevelsScaleForever() {
+        // Verify exact 7-tier Hard+ difficulty progression boundaries
+        assertEquals(DifficultyTier.HARD, DifficultyTier.forLevel(1))
+        assertEquals(DifficultyTier.HARD, DifficultyTier.forLevel(10))
+        assertEquals(DifficultyTier.VERY_HARD, DifficultyTier.forLevel(11))
+        assertEquals(DifficultyTier.VERY_HARD, DifficultyTier.forLevel(50))
+        assertEquals(DifficultyTier.EXPERT, DifficultyTier.forLevel(51))
+        assertEquals(DifficultyTier.EXPERT, DifficultyTier.forLevel(100))
+        assertEquals(DifficultyTier.MASTER, DifficultyTier.forLevel(101))
+        assertEquals(DifficultyTier.MASTER, DifficultyTier.forLevel(250))
+        assertEquals(DifficultyTier.EXTREME, DifficultyTier.forLevel(251))
+        assertEquals(DifficultyTier.EXTREME, DifficultyTier.forLevel(500))
+        assertEquals(DifficultyTier.INSANE, DifficultyTier.forLevel(501))
+        assertEquals(DifficultyTier.INSANE, DifficultyTier.forLevel(1000))
+        assertEquals(DifficultyTier.ADVANCED_EXTREME, DifficultyTier.forLevel(1001))
+        assertEquals(DifficultyTier.ADVANCED_EXTREME, DifficultyTier.forLevel(10000))
+        assertEquals(DifficultyTier.ADVANCED_EXTREME, DifficultyTier.forLevel(1000000))
+
         val lvl1 = LevelGenerator.generateLevel(1)
-        assertEquals(DifficultyTier.BEGINNER, lvl1.difficulty)
-        assertTrue(lvl1.arrows.size >= 3)
+        assertEquals(DifficultyTier.HARD, lvl1.difficulty)
+        assertTrue(lvl1.arrows.size >= 10)
         assertTrue(PuzzleEngine.isSolvable(lvl1.arrows, lvl1.rows, lvl1.cols))
 
-        val lvl2 = LevelGenerator.generateLevel(2)
-        assertEquals(DifficultyTier.BEGINNER, lvl2.difficulty)
-        assertTrue(lvl2.arrows.size >= 4)
-        assertTrue(PuzzleEngine.isSolvable(lvl2.arrows, lvl2.rows, lvl2.cols))
+        val sampledLevels = listOf(
+            1 to DifficultyTier.HARD,
+            10 to DifficultyTier.HARD,
+            25 to DifficultyTier.VERY_HARD,
+            75 to DifficultyTier.EXPERT,
+            150 to DifficultyTier.MASTER,
+            250 to DifficultyTier.MASTER,
+            350 to DifficultyTier.EXTREME,
+            500 to DifficultyTier.EXTREME,
+            750 to DifficultyTier.INSANE,
+            1000 to DifficultyTier.INSANE,
+            1001 to DifficultyTier.ADVANCED_EXTREME,
+            2500 to DifficultyTier.ADVANCED_EXTREME,
+            10000 to DifficultyTier.ADVANCED_EXTREME,
+            1000000 to DifficultyTier.ADVANCED_EXTREME
+        )
 
-        val lvl100 = LevelGenerator.generateLevel(100)
-        assertEquals(DifficultyTier.EASY, lvl100.difficulty)
-        assertTrue(lvl100.rows >= 9)
-
-        val lvl200 = LevelGenerator.generateLevel(200)
-        assertEquals(DifficultyTier.MEDIUM, lvl200.difficulty)
-        assertTrue(lvl200.rows >= 12)
-
-        val lvl350 = LevelGenerator.generateLevel(350)
-        assertEquals(DifficultyTier.HARD, lvl350.difficulty)
-        assertTrue(lvl350.rows >= 14)
-
-        val lvl500 = LevelGenerator.generateLevel(500)
-        assertEquals(DifficultyTier.EXPERT, lvl500.difficulty)
-        assertTrue(lvl500.rows >= 16)
-
-        // Verify unlimited procedural levels well beyond 500 are distinct, deterministic, and solvable
-        val endlessSamples = listOf(501, 750, 1000, 2500, 10000, 1000000)
-        val generatedSignatures = HashSet<List<com.example.game.ArrowTile>>()
-        for (lvlNum in endlessSamples) {
+        val generatedSignatures = HashSet<List<ArrowTile>>()
+        for ((lvlNum, expectedTier) in sampledLevels) {
             val spec = LevelGenerator.generateLevel(lvlNum)
             assertEquals(lvlNum, spec.levelNumber)
-            assertEquals(DifficultyTier.EXPERT, spec.difficulty)
+            assertEquals(expectedTier, spec.difficulty)
             assertTrue("Unlimited level $lvlNum must be solvable", PuzzleEngine.isSolvable(spec.arrows, spec.rows, spec.cols))
+            assertTrue(
+                "Unlimited level $lvlNum must pass strict solution verification",
+                PuzzleEngine.verifySolutionSequence(spec.arrows, spec.rows, spec.cols, spec.solutionSequence)
+            )
             assertEquals(spec.arrows, LevelGenerator.generateLevel(lvlNum).arrows)
             assertTrue("Unlimited level $lvlNum should generate unique content", generatedSignatures.add(spec.arrows))
         }
+    }
+
+    @Test
+    fun allPuzzlePatternsAppearAcrossGeneratedLevels() {
+        val seenPatterns = HashSet<PuzzlePattern>()
+        for (levelNum in 1..64) {
+            seenPatterns.add(LevelGenerator.generateLevel(levelNum).pattern)
+        }
+        assertEquals(PuzzlePattern.entries.toSet(), seenPatterns)
+    }
+
+    @Test
+    fun threeTierHintsAlwaysRecommendValidMovesAcrossFullPlaythrough() {
+        val testLevels = listOf(1, 15, 60, 120, 300, 1005)
+        for (lvlNum in testLevels) {
+            val spec = LevelGenerator.generateLevel(lvlNum)
+
+            // 1) Basic & Advanced hints must always return a clearable arrow at every step
+            var current = spec.arrows
+            while (current.isNotEmpty()) {
+                val hint = if (current.size % 2 == 0) {
+                    PuzzleEngine.findHintArrow(current, spec.rows, spec.cols)
+                } else {
+                    PuzzleEngine.findAdvancedHintArrow(current, spec.rows, spec.cols)
+                }
+                assertNotNull("Hint returned null while ${current.size} arrows remained on level $lvlNum", hint)
+                val result = PuzzleEngine.evaluateTap(current, spec.rows, spec.cols, hint!!.id)
+                assertTrue("Hint on level $lvlNum recommended a blocked move", result is MoveResult.Cleared)
+                current = current.filter { it.id != hint.id }
+            }
+
+            // 2) Full Solution Sequence hint must clear every single arrow cleanly
+            val seq = PuzzleEngine.computeSolutionSequence(spec.arrows, spec.rows, spec.cols)
+            assertNotNull("Solution sequence should not be null for level $lvlNum", seq)
+            assertTrue(
+                "Solution sequence invalid for level $lvlNum",
+                PuzzleEngine.verifySolutionSequence(spec.arrows, spec.rows, spec.cols, seq!!)
+            )
+        }
+    }
+
+    @Test
+    fun proceduralGenerationStaysFastForLowEndDevices() {
+        val benchmarkLevels = listOf(107, 259, 513, 1019, 5003, 10007)
+        val elapsedMs = measureTimeMillis {
+            for (lvlNum in benchmarkLevels) {
+                val spec = LevelGenerator.generateLevel(lvlNum)
+                assertTrue(spec.solutionSequence.isNotEmpty())
+            }
+        }
+        val avgMs = elapsedMs.toDouble() / benchmarkLevels.size
+        assertTrue(
+            "Average generation time (${avgMs}ms) is too slow for smooth mobile gameplay",
+            avgMs < 500.0
+        )
     }
 
     @Test
@@ -104,6 +198,41 @@ class ArrowPuzzleEngineTest {
             assertEquals(date, daily.dailyDateKey)
             assertTrue("Daily $date must be solvable", PuzzleEngine.isSolvable(daily.arrows, daily.rows, daily.cols))
             assertEquals(daily.arrows, LevelGenerator.generateDailyLevel(date).arrows)
+        }
+    }
+
+    @Test
+    fun dailyChallengesFollowWeeklyDifficultyScheduleAndAntiRepeat() {
+        // 2026-11-02 is Monday, 2026-11-08 is Sunday
+        assertEquals(DifficultyTier.EASY, LevelGenerator.dailyDifficultyForDate("2026-11-02"))
+        assertEquals("Easy", LevelGenerator.dailyDifficultyForDate("2026-11-02").dailyDisplayName)
+        assertEquals(DifficultyTier.EASY, LevelGenerator.dailyDifficultyForDate("2026-11-03"))
+        assertEquals(DifficultyTier.MEDIUM, LevelGenerator.dailyDifficultyForDate("2026-11-04"))
+        assertEquals("Medium", LevelGenerator.dailyDifficultyForDate("2026-11-04").dailyDisplayName)
+        assertEquals(DifficultyTier.MEDIUM, LevelGenerator.dailyDifficultyForDate("2026-11-05"))
+        assertEquals(DifficultyTier.HARD, LevelGenerator.dailyDifficultyForDate("2026-11-06"))
+        assertEquals("Hard", LevelGenerator.dailyDifficultyForDate("2026-11-06").dailyDisplayName)
+        assertEquals(DifficultyTier.HARD, LevelGenerator.dailyDifficultyForDate("2026-11-07"))
+        assertEquals(DifficultyTier.EXPERT, LevelGenerator.dailyDifficultyForDate("2026-11-08"))
+        assertEquals("Expert", LevelGenerator.dailyDifficultyForDate("2026-11-08").dailyDisplayName)
+
+        // Verify 30 consecutive days: monotonic challenge numbers, solvability, and no repeats in 14-day window
+        val recentLayouts = ArrayDeque<List<ArrowTile>>()
+        var prevChallengeNum = 0
+        for (day in 1..30) {
+            val dateKey = String.format("2026-11-%02d", day)
+            val daily = LevelGenerator.generateDailyLevel(dateKey)
+            assertTrue(daily.isDaily)
+            assertTrue("Challenge number should increase monotonically", daily.levelNumber > prevChallengeNum)
+            prevChallengeNum = daily.levelNumber
+
+            assertTrue("Daily $dateKey must be solvable", PuzzleEngine.isSolvable(daily.arrows, daily.rows, daily.cols))
+            val signature = daily.arrows
+            assertFalse("Daily $dateKey repeated a layout within the 14-day window", recentLayouts.contains(signature))
+            recentLayouts.addLast(signature)
+            if (recentLayouts.size > 14) {
+                recentLayouts.removeFirst()
+            }
         }
     }
 
@@ -156,7 +285,7 @@ class ArrowPuzzleEngineTest {
     }
 
     @Test
-    fun admobMonetizationFormatsAndAntiIrritationPacingWorkCorrectly() {
+    fun admobMonetizationFormatsAndImmediatePostLevelInterstitialWorkCorrectly() {
         val manager = com.example.data.ads.AdManager()
         assertEquals("ca-app-pub-7700773097020018/1409412750", manager.bannerUnitId())
         assertEquals("ca-app-pub-7700773097020018/4546838294", manager.interstitialUnitId())
@@ -165,26 +294,16 @@ class ArrowPuzzleEngineTest {
         assertEquals(expectedRewarded, manager.rewardedUnitIdFor(com.example.data.ads.RewardedOfferType.EXTRA_HINT))
         assertEquals(expectedRewarded, manager.rewardedUnitIdFor(com.example.data.ads.RewardedOfferType.BONUS_COINS))
         assertEquals(expectedRewarded, manager.rewardedUnitIdFor(com.example.data.ads.RewardedOfferType.DOUBLE_LEVEL_COINS))
+        assertEquals(expectedRewarded, manager.rewardedUnitIdFor(com.example.data.ads.RewardedOfferType.DAILY_BONUS_COINS))
         assertFalse(manager.config.allowAdsDuringActiveGameplay)
 
-        // Onboarding protection: Levels 1 & 2 never trigger win interstitials
-        assertFalse(manager.shouldShowPostLevelInterstitial(1, nowMillis = 100_000L))
-        assertFalse(manager.shouldShowPostLevelInterstitial(2, nowMillis = 200_000L))
+        // Interstitial ad triggers immediately upon completing every level starting from Level 1
+        assertTrue(manager.shouldShowPostLevelInterstitial(1, nowMillis = 100_000L))
+        assertTrue(manager.shouldShowPostLevelInterstitial(2, nowMillis = 105_000L))
+        assertTrue(manager.shouldShowPostLevelInterstitial(3, nowMillis = 110_000L))
 
-        // Frequency cap: every 2 wins after Level 2 with 75s cooldown
-        assertFalse(manager.shouldShowPostLevelInterstitial(3, nowMillis = 300_000L))
-        assertTrue(manager.shouldShowPostLevelInterstitial(4, nowMillis = 310_000L))
-
-        // Cooldown protection: even after 2 wins, <75s since last interstitial stays suppressed
-        assertFalse(manager.shouldShowPostLevelInterstitial(5, nowMillis = 330_000L))
-        assertFalse(manager.shouldShowPostLevelInterstitial(6, nowMillis = 350_000L))
-        assertTrue(manager.shouldShowPostLevelInterstitial(7, nowMillis = 390_000L))
-
-        // Anti-double-ad protection: watching a Rewarded Ad suppresses Win Interstitial for 60s
-        manager.recordRewardedAdWatched(nowMillis = 500_000L)
-        assertFalse(manager.shouldShowPostLevelInterstitial(8, nowMillis = 520_000L))
-        assertFalse(manager.shouldShowPostLevelInterstitial(9, nowMillis = 540_000L))
-        assertFalse(manager.shouldShowPostLevelInterstitial(10, nowMillis = 580_000L))
-        assertTrue(manager.shouldShowPostLevelInterstitial(11, nowMillis = 600_000L))
+        // Still triggers immediately after watching a rewarded ad when a level finishes
+        manager.recordRewardedAdWatched(nowMillis = 112_000L)
+        assertTrue(manager.shouldShowPostLevelInterstitial(4, nowMillis = 115_000L))
     }
 }

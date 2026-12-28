@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,10 +99,18 @@ fun InteractivePuzzleBoard(
     showPathGuide: Boolean,
     showTutorialHint: Boolean,
     onArrowTap: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    solutionHintSteps: Map<Int, Int> = emptyMap()
 ) {
     val theme = LocalGameTheme.current
     val strings = LocalAppStrings.current
+    val stepTextPaint = remember {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "board_pulse")
     val pulseProgress by infiniteTransition.animateFloat(
@@ -341,6 +351,30 @@ fun InteractivePuzzleBoard(
                             headLength = headLength,
                             headHalfWidth = headHalfWidth
                         )
+
+                        val stepNum = solutionHintSteps[tile.id]
+                        if (stepNum != null) {
+                            val badgeCenter = screenPts.first()
+                            val badgeRadius = (cellUnit * 0.34f).coerceIn(10f, 20f)
+                            val isNext = stepNum == 1
+                            drawCircle(
+                                color = if (isNext) Color(0xFFFFD600) else Color(0xFF4F46E5),
+                                radius = badgeRadius,
+                                center = badgeCenter
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = badgeRadius,
+                                center = badgeCenter,
+                                style = Stroke(width = 2.2f)
+                            )
+                            stepTextPaint.color = if (isNext) android.graphics.Color.rgb(69, 26, 3) else android.graphics.Color.WHITE
+                            stepTextPaint.textSize = badgeRadius * 1.15f
+                            drawIntoCanvas { canvas ->
+                                val yPos = badgeCenter.y - (stepTextPaint.descent() + stepTextPaint.ascent()) / 2f
+                                canvas.nativeCanvas.drawText(stepNum.toString(), badgeCenter.x, yPos, stepTextPaint)
+                            }
+                        }
                     }
 
                     // 4. Draw exiting arrows sliding along their own polyline track off the board edge!

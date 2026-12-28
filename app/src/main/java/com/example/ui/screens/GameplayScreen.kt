@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -37,8 +38,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,6 +51,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +70,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.GameRepository
+import com.example.game.HintTier
 import com.example.ui.components.CircleActionButton
 import com.example.ui.components.CoinBadge
 import com.example.ui.components.GlossyButton
@@ -77,7 +85,7 @@ fun GameplayScreen(
     appState: AppUiState,
     gameState: GameplayUiState,
     onArrowTap: (Int) -> Unit,
-    onHintClick: () -> Unit,
+    onHintClick: (HintTier) -> Unit,
     onUndoClick: () -> Unit,
     onRestartClick: () -> Unit,
     onTogglePathGuide: () -> Unit,
@@ -94,9 +102,10 @@ fun GameplayScreen(
     val theme = LocalGameTheme.current
     val strings = LocalAppStrings.current
     val freeHints = appState.preferences.freeHints
+    var showHintModesDialog by remember { mutableStateOf(false) }
 
     val titleText = if (gameState.level.isDaily) {
-        strings.dailyChallenge
+        "Daily #${gameState.level.levelNumber}"
     } else {
         "${strings.levelLabel} ${gameState.level.levelNumber}"
     }
@@ -234,12 +243,69 @@ fun GameplayScreen(
                         color = pillBg
                     ) {
                         Text(
-                            text = gameState.level.difficulty.displayName,
+                            text = if (gameState.level.isDaily) {
+                                gameState.level.difficulty.dailyDisplayName
+                            } else {
+                                gameState.level.difficulty.displayName
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                             color = theme.mutedCardText,
                             modifier = Modifier
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                                 .testTag("gameplay_moves_pill")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = pillBg,
+                        modifier = Modifier.testTag("gameplay_timer_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = stringResource(R.string.cd_timer),
+                                tint = theme.primaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = GameRepository.formatDuration(gameState.elapsedSeconds),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = labelInk
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (gameState.level.isDaily) {
+                            gameState.level.dailyDateKey?.let { GameRepository.formatDisplayDate(it) } ?: "Today"
+                        } else {
+                            gameState.level.pattern.displayName
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = theme.mutedCardText
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = pillBg
+                    ) {
+                        Text(
+                            text = "${strings.moves}: ${gameState.movesCount}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = labelInk,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -257,7 +323,7 @@ fun GameplayScreen(
                     trackColor = theme.cardBorder.copy(alpha = 0.5f)
                 )
 
-                // Dynamic Blocked-Move Explanation Banner
+                // Dynamic Blocked-Move Explanation Banner, Hint Guide, or Short Daily Instruction
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -265,6 +331,37 @@ fun GameplayScreen(
                         .padding(top = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    if (gameState.hintFeedbackText != null && gameState.blockedFeedback == null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFEEF2FF),
+                            border = BorderStroke(1.dp, Color(0xFF6366F1)),
+                            modifier = Modifier.testTag("hint_feedback_banner")
+                        ) {
+                            Text(
+                                text = gameState.hintFeedbackText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF312E81),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (gameState.level.isDaily && gameState.movesCount == 0 && gameState.blockedFeedback == null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFFFF8E1),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                            modifier = Modifier.testTag("daily_instruction_banner")
+                        ) {
+                            Text(
+                                text = "Clear every arrow with an open path to earn +50 Daily Coins!",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF92400E),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = gameState.blockedFeedback != null,
                         enter = fadeIn() + slideInVertically { -it / 2 },
@@ -317,14 +414,36 @@ fun GameplayScreen(
                     showPathGuide = gameState.showPathGuide,
                     showTutorialHint = gameState.level.levelNumber == 1 && !gameState.level.isDaily && gameState.movesCount == 0,
                     onArrowTap = onArrowTap,
+                    solutionHintSteps = gameState.solutionHintSteps,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
                         .testTag("puzzle_board")
                 )
+
+                if (gameState.isGeneratingLevel) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = theme.cardSurface.copy(alpha = 0.94f),
+                        shadowElevation = 8.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(color = theme.primaryAccent)
+                            Text(
+                                text = "Generating Puzzle...",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = theme.onCardText
+                            )
+                        }
+                    }
+                }
             }
 
-            // Bottom Elevated Circular Action Dock (Lightbulb Hint + Ruler Guide + Undo + Restart)
+            // Bottom Elevated Circular Action Dock (Basic Hint, Hint Modes, Guide, Undo, Restart)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -336,11 +455,23 @@ fun GameplayScreen(
                     icon = Icons.Rounded.Lightbulb,
                     contentDescription = stringResource(R.string.cd_hint),
                     label = strings.hint,
-                    badgeText = if (freeHints > 0) "$freeHints" else "${GameRepository.HINT_COST_COINS}",
+                    badgeText = if (freeHints > 0) "$freeHints" else "${HintTier.BASIC.coinCost}",
                     badgeColor = if (freeHints > 0) Color(0xFF2196F3) else Color(0xFFF59E0B),
                     iconTint = Color(0xFFF59E0B),
-                    onClick = onHintClick,
+                    onClick = { onHintClick(HintTier.BASIC) },
                     testTag = "gameplay_hint_button"
+                )
+
+                GameplayDockButton(
+                    icon = Icons.Rounded.AutoAwesome,
+                    contentDescription = "Advanced and solution hints",
+                    label = "Solve+",
+                    badgeText = if (gameState.solutionHintSteps.isNotEmpty()) "ON" else null,
+                    badgeColor = Color(0xFF6366F1),
+                    iconTint = Color(0xFF7C3AED),
+                    activeHighlight = gameState.solutionHintSteps.isNotEmpty(),
+                    onClick = { showHintModesDialog = true },
+                    testTag = "gameplay_hint_modes_button"
                 )
 
                 GameplayDockButton(
@@ -374,6 +505,72 @@ fun GameplayScreen(
                 )
             }
         }
+    }
+
+    if (showHintModesDialog) {
+        AlertDialog(
+            onDismissRequest = { showHintModesDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color(0xFF7C3AED),
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = { Text("Choose Hint Level") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlossyButton(
+                        text = if (freeHints > 0) "Basic Hint (Free)" else "Basic Hint (${HintTier.BASIC.coinCost} Coins)",
+                        subtitle = "Highlights a valid arrow",
+                        onClick = {
+                            showHintModesDialog = false
+                            onHintClick(HintTier.BASIC)
+                        },
+                        topColor = Color(0xFFFBBF24),
+                        bottomColor = Color(0xFFD97706),
+                        bevelColor = Color(0xFF92400E),
+                        height = 56.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "hint_mode_basic_button"
+                    )
+                    GlossyButton(
+                        text = "Advanced Hint (${HintTier.ADVANCED.coinCost} Coins)",
+                        subtitle = "Best next move + exit path",
+                        onClick = {
+                            showHintModesDialog = false
+                            onHintClick(HintTier.ADVANCED)
+                        },
+                        topColor = Color(0xFF38BDF8),
+                        bottomColor = Color(0xFF0284C7),
+                        bevelColor = Color(0xFF0369A1),
+                        height = 56.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "hint_mode_advanced_button"
+                    )
+                    GlossyButton(
+                        text = "Solution Hint (${HintTier.SOLUTION.coinCost} Coins)",
+                        subtitle = "Full step-by-step sequence (1→N)",
+                        onClick = {
+                            showHintModesDialog = false
+                            onHintClick(HintTier.SOLUTION)
+                        },
+                        topColor = Color(0xFFA78BFA),
+                        bottomColor = Color(0xFF7C3AED),
+                        bevelColor = Color(0xFF5B21B6),
+                        height = 56.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "hint_mode_solution_button"
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHintModesDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 
     // Screen 6: Pause Menu Overlay
@@ -448,7 +645,7 @@ fun GameplayScreen(
             title = { Text("Need More Coins for a Hint") },
             text = {
                 Text(
-                    "A hint costs ${GameRepository.HINT_COST_COINS} coins. You currently have ${appState.preferences.coins} coins. Watch an optional reward offer to get +1 Free Hint right now!"
+                    "Hints cost ${HintTier.BASIC.coinCost} (Basic), ${HintTier.ADVANCED.coinCost} (Advanced), or ${HintTier.SOLUTION.coinCost} (Solution) coins. You currently have ${appState.preferences.coins} coins. Watch an optional reward offer to get +1 Free Hint right now!"
                 )
             },
             confirmButton = {

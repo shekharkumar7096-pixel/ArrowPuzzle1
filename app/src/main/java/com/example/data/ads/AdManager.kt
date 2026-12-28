@@ -21,7 +21,7 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
  * Complete Google AdMob Monetization Config:
  * 1. Home Screen Anchored Adaptive Banner Ad
  * 2. Lose / Optional Rewarded Video Ad (Revive +3 Hearts, +1 Hint, +100 Coins, 2x Level Coins)
- * 3. Win Interstitial Ad (paced every 2 wins + 75s cooldown + 60s post-rewarded protection)
+ * 3. Post-Level Interstitial Ad (shown immediately every time a level finishes)
  *
  * Replace the LIVE_* constants below with your own AdMob Ad Unit IDs before Play Store release.
  * Debug builds automatically route to Google's official Test Ad Unit IDs.
@@ -30,9 +30,9 @@ data class AdMobConfig(
     val bannerHomeAdUnitId: String = LIVE_BANNER_AD_UNIT_ID,
     val rewardedAdUnitId: String = LIVE_REWARDED_AD_UNIT_ID,
     val interstitialWinAdUnitId: String = LIVE_INTERSTITIAL_AD_UNIT_ID,
-    val interstitialEveryNLevels: Int = 2,
-    val minSecondsBetweenInterstitials: Long = 75L,
-    val minSecondsAfterRewardedAd: Long = 60L,
+    val interstitialEveryNLevels: Int = 1,
+    val minSecondsBetweenInterstitials: Long = 0L,
+    val minSecondsAfterRewardedAd: Long = 0L,
     val allowAdsDuringActiveGameplay: Boolean = false
 ) {
     val isLiveAdMobConfigured: Boolean
@@ -63,16 +63,16 @@ enum class RewardedOfferType(
     EXTRA_HINT("Free Hint Offer", "+1 Free Hint"),
     BONUS_COINS("Bonus Coins Offer", "+100 Coins"),
     DOUBLE_LEVEL_COINS("Double Reward Offer", "2x Level Coins"),
-    REVIVE_HEARTS("Continue Level", "+3 Hearts")
+    REVIVE_HEARTS("Continue Level", "+3 Hearts"),
+    DAILY_BONUS_COINS("Daily Bonus Coins", "+50 Bonus Coins")
 }
 
 /**
- * Balances strong AdMob revenue with player-friendly ad pacing:
+ * Manages AdMob ad unit selection and post-level interstitial triggering:
  * - Zero ads during active puzzle solving
- * - Home screen anchored adaptive banner only
+ * - Home screen anchored adaptive banner
  * - Opt-in Rewarded Video on Lose (+3 Hearts) & bonus offers
- * - Smart-paced Win Interstitial (skips onboarding levels 1-2, caps frequency & cooldown,
- *   and suppresses interstitials right after a Rewarded Ad so players never see back-to-back ads)
+ * - Immediate Interstitial Ad as soon as any level finishes
  */
 class AdManager(
     val config: AdMobConfig = AdMobConfig()
@@ -98,33 +98,35 @@ class AdManager(
 
     fun recordRewardedAdWatched(nowMillis: Long = System.currentTimeMillis()) {
         lastRewardedWatchedMillis = nowMillis
-        // Reset level counter so player isn't hit with an interstitial right after watching a rewarded ad
-        completedLevelsSinceInterstitial = 0
+        if (config.minSecondsAfterRewardedAd > 0L) {
+            completedLevelsSinceInterstitial = 0
+        }
     }
 
     /**
-     * Evaluates whether a win interstitial should show after completing a level.
-     * Respects:
-     * 1) Onboarding protection (skip levels 1 & 2)
-     * 2) Every N levels frequency cap (every 2 wins)
-     * 3) Minimum time cooldown between interstitials (75s)
-     * 4) Anti-double-ad cooldown after watching a Rewarded Ad (60s)
+     * Evaluates whether a post-level interstitial should show as soon as a level finishes.
+     * With default config (every 1 level, 0s cooldown), every completed level triggers an ad.
      */
     fun shouldShowPostLevelInterstitial(
         completedLevelNumber: Int,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        if (completedLevelNumber <= 2 || config.interstitialWinAdUnitId.isBlank()) return false
+        if (completedLevelNumber < 1 || config.interstitialWinAdUnitId.isBlank()) return false
 
         val secSinceRewarded = (nowMillis - lastRewardedWatchedMillis) / 1000L
-        if (lastRewardedWatchedMillis > 0L && secSinceRewarded < config.minSecondsAfterRewardedAd) {
+        if (config.minSecondsAfterRewardedAd > 0L &&
+            lastRewardedWatchedMillis > 0L &&
+            secSinceRewarded < config.minSecondsAfterRewardedAd
+        ) {
             return false
         }
 
         completedLevelsSinceInterstitial++
         val elapsedSec = (nowMillis - lastInterstitialShownMillis) / 1000L
-        val meetsLevelCap = completedLevelsSinceInterstitial >= config.interstitialEveryNLevels
-        val meetsTimeCap = lastInterstitialShownMillis == 0L || elapsedSec >= config.minSecondsBetweenInterstitials
+        val meetsLevelCap = completedLevelsSinceInterstitial >= config.interstitialEveryNLevels.coerceAtLeast(1)
+        val meetsTimeCap = config.minSecondsBetweenInterstitials <= 0L ||
+            lastInterstitialShownMillis == 0L ||
+            elapsedSec >= config.minSecondsBetweenInterstitials
 
         return if (meetsLevelCap && meetsTimeCap) {
             completedLevelsSinceInterstitial = 0
@@ -136,13 +138,13 @@ class AdManager(
     }
 
     fun getStatusDescription(): String {
-        return "AdMob Active: Home Banner • Lose Rewarded • Paced Win Interstitial (Zero Gameplay Ads)"
+        return "AdMob Active: Home Banner • Lose Rewarded • Post-Level Interstitial (Zero Gameplay Ads)"
     }
 }
 
 /**
  * Unified Google Mobile Ads SDK controller managing initialization, preloading, and display
- * for both Rewarded Ads (on Lose / Bonuses) and Interstitial Ads (on Win).
+ * for both Rewarded Ads (on Lose / Bonuses) and Interstitial Ads (immediately on level completion).
  */
 class GameAdController(
     private val adManager: AdManager
@@ -155,6 +157,7 @@ class GameAdController(
 
     private var interstitialAd: InterstitialAd? = null
     private var isPreloadingInterstitial = false
+    private var pendingInterstitialReady: ((InterstitialAd?) -> Unit)? = null
 
     private fun runOnMainThread(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -240,35 +243,59 @@ class GameAdController(
         runOnMainThread {
             if (adUnitId.isBlank() || interstitialAd != null || isPreloadingInterstitial) return@runOnMainThread
             isPreloadingInterstitial = true
-            try {
-                InterstitialAd.load(
-                    appContext,
-                    adUnitId,
-                    AdRequest.Builder().build(),
-                    object : InterstitialAdLoadCallback() {
-                        override fun onAdLoaded(ad: InterstitialAd) {
-                            Log.d(TAG, "Win interstitial ad preloaded ($adUnitId).")
-                            interstitialAd = ad
-                            isPreloadingInterstitial = false
-                        }
+            ensureSdkInitialized(appContext) {
+                if (interstitialAd != null) {
+                    isPreloadingInterstitial = false
+                    return@ensureSdkInitialized
+                }
+                try {
+                    InterstitialAd.load(
+                        appContext,
+                        adUnitId,
+                        AdRequest.Builder().build(),
+                        object : InterstitialAdLoadCallback() {
+                            override fun onAdLoaded(ad: InterstitialAd) {
+                                Log.d(TAG, "Win interstitial ad preloaded ($adUnitId).")
+                                isPreloadingInterstitial = false
+                                val pending = pendingInterstitialReady
+                                if (pending != null) {
+                                    pendingInterstitialReady = null
+                                    pending(ad)
+                                } else {
+                                    interstitialAd = ad
+                                }
+                            }
 
-                        override fun onAdFailedToLoad(error: LoadAdError) {
-                            Log.w(TAG, "Interstitial preload failed (${error.code}): ${error.message}")
-                            interstitialAd = null
-                            isPreloadingInterstitial = false
+                            override fun onAdFailedToLoad(error: LoadAdError) {
+                                Log.w(TAG, "Interstitial preload failed (${error.code}): ${error.message}")
+                                interstitialAd = null
+                                isPreloadingInterstitial = false
+                                val pending = pendingInterstitialReady
+                                if (pending != null) {
+                                    pendingInterstitialReady = null
+                                    pending(null)
+                                }
+                            }
                         }
+                    )
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Interstitial preload exception: ${t.message}")
+                    isPreloadingInterstitial = false
+                    val pending = pendingInterstitialReady
+                    if (pending != null) {
+                        pendingInterstitialReady = null
+                        pending(null)
                     }
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "Interstitial preload exception: ${t.message}")
-                isPreloadingInterstitial = false
+                }
             }
         }
     }
 
     /**
-     * Shows a preloaded Win Interstitial Ad immediately if ready, otherwise continues straight
-     * to [onComplete] without making the user wait for a network spinner.
+     * Shows the post-level Interstitial Ad immediately when a level finishes.
+     * If a preload is still in flight (e.g., player cleared Level 1 quickly), waits briefly
+     * up to [INTERSTITIAL_WAIT_TIMEOUT_MS] so the ad still displays, then falls back cleanly
+     * to [onComplete] if offline or no-fill.
      */
     fun showWinInterstitialIfReady(
         activity: Activity?,
@@ -280,14 +307,11 @@ class GameAdController(
                 return@runOnMainThread
             }
             val unitId = adManager.effectiveInterstitialUnitId()
-            val cached = interstitialAd
-            if (cached == null) {
-                preloadInterstitialAd(activity.applicationContext, unitId)
+            if (unitId.isBlank()) {
                 onComplete()
                 return@runOnMainThread
             }
 
-            interstitialAd = null
             var finished = false
             fun finishOnce() {
                 if (!finished) {
@@ -296,24 +320,66 @@ class GameAdController(
                 }
             }
 
-            cached.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    Log.w(TAG, "Win interstitial failed to show: ${adError.message}")
-                    preloadInterstitialAd(activity.applicationContext, unitId)
+            fun displayAd(ad: InterstitialAd) {
+                if (activity.isFinishing || activity.isDestroyed) {
+                    interstitialAd = ad
                     finishOnce()
+                    return
                 }
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                        Log.w(TAG, "Win interstitial failed to show: ${adError.message}")
+                        preloadInterstitialAd(activity.applicationContext, unitId)
+                        finishOnce()
+                    }
 
-                override fun onAdDismissedFullScreenContent() {
+                    override fun onAdDismissedFullScreenContent() {
+                        preloadInterstitialAd(activity.applicationContext, unitId)
+                        finishOnce()
+                    }
+                }
+                try {
+                    ad.show(activity)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Win interstitial show exception: ${t.message}")
                     preloadInterstitialAd(activity.applicationContext, unitId)
                     finishOnce()
                 }
             }
-            try {
-                cached.show(activity)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Win interstitial show exception: ${t.message}")
-                preloadInterstitialAd(activity.applicationContext, unitId)
+
+            val cached = interstitialAd
+            if (cached != null) {
+                interstitialAd = null
+                displayAd(cached)
+                return@runOnMainThread
+            }
+
+            val timeoutRunnable = Runnable {
+                pendingInterstitialReady = null
                 finishOnce()
+            }
+            pendingInterstitialReady = { loadedAd ->
+                mainHandler.removeCallbacks(timeoutRunnable)
+                if (loadedAd != null) {
+                    displayAd(loadedAd)
+                } else {
+                    finishOnce()
+                }
+            }
+            mainHandler.postDelayed(timeoutRunnable, INTERSTITIAL_WAIT_TIMEOUT_MS)
+
+            ensureSdkInitialized(activity.applicationContext) {
+                if (!finished) {
+                    val readyAfterInit = interstitialAd
+                    if (readyAfterInit != null) {
+                        interstitialAd = null
+                        pendingInterstitialReady = null
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        displayAd(readyAfterInit)
+                    } else {
+                        preloadInterstitialAd(activity.applicationContext, unitId)
+                    }
+                }
             }
         }
     }
@@ -430,5 +496,6 @@ class GameAdController(
 
     companion object {
         private const val TAG = "GameAdController"
+        private const val INTERSTITIAL_WAIT_TIMEOUT_MS = 2500L
     }
 }
